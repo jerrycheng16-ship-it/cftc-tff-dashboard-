@@ -145,11 +145,18 @@ def build_merged_dataset(
     sub["oi"] = sub["Open_Interest_All"].replace(0, np.nan)
     sub["lev_gross_ratio"] = ((sub["lev_long"] + sub["lev_short"]) / (2 * sub["oi"]) * 100).round(4)
 
-    sub = sub.drop_duplicates(subset=["date"], keep="last").sort_values("date")
+    # 統一轉為 datetime64[ns] 並重新排序，避免 pandas merge_asof 精度衝突
+    sub = sub.drop_duplicates(subset=["date"], keep="last").copy()
+    sub["date"] = pd.to_datetime(sub["date"]).astype("datetime64[ns]")
+    sub = sub.sort_values("date").reset_index(drop=True)
+
+    p = price_df[["date", "price"]].copy()
+    p["date"] = pd.to_datetime(p["date"]).astype("datetime64[ns]")
+    p = p.sort_values("date").reset_index(drop=True)
 
     merged = pd.merge_asof(
         sub[["date", "lev_long", "lev_short", "lev_net", "am_net", "lev_gross_ratio"]],
-        price_df[["date", "price"]],
+        p,
         on="date",
         direction="backward",
     )
@@ -295,64 +302,3 @@ st.plotly_chart(fig, use_container_width=True)
 # 統計表：極端擁擠訊號後續表現
 # ------------------------------------------
 st.subheader(f"極端擁擠訊號後續表現 (|Z-Score| ≥ {z_thresh:.2f})")
-
-bull_df = df[df["z_score_3y"] >= z_thresh]
-bear_df = df[df["z_score_3y"] <= -z_thresh]
-
-
-def calc_stats_row(label: str, sub: pd.DataFrame) -> dict:
-    total_cnt = len(sub)
-    s4 = sub["fwd_4w"].dropna()
-    s12 = sub["fwd_12w"].dropna()
-
-    return {
-        "訊號類型": label,
-        "觸發週數": total_cnt,
-        "有效樣本 (4W / 12W)": f"{len(s4)} / {len(s12)}",
-        "未來 4 週平均變動 (%)": f"{s4.mean():+.2f}" if len(s4) > 0 else "—",
-        "未來 4 週上漲勝率": f"{(s4 > 0).mean() * 100:.1f}%" if len(s4) > 0 else "—",
-        "未來 12 週平均變動 (%)": f"{s12.mean():+.2f}" if len(s12) > 0 else "—",
-        "未來 12 週上漲勝率": f"{(s12 > 0).mean() * 100:.1f}%" if len(s12) > 0 else "—",
-    }
-
-
-stats_df = pd.DataFrame(
-    [
-        calc_stats_row(f"極端偏多 (Z >= +{z_thresh:.1f})", bull_df),
-        calc_stats_row(f"極端偏空 (Z <= -{z_thresh:.1f})", bear_df),
-    ]
-)
-
-st.dataframe(stats_df, use_container_width=True, hide_index=True)
-
-# ------------------------------------------
-# 明細表與 CSV 匯出
-# ------------------------------------------
-with st.expander("查看每週原始數據明細表 & 匯出 CSV", expanded=True):
-    display_df = df.sort_values("date", ascending=False).copy()
-    display_df["date"] = display_df["date"].dt.strftime("%Y-%m-%d")
-
-    cols_show = [
-        "date",
-        "price",
-        "lev_net",
-        "d_net",
-        "d_long",
-        "d_short",
-        "am_net",
-        "lev_gross_ratio",
-        "z_score_3y",
-        "pr_3y",
-        "flow_type",
-        "fwd_4w",
-        "fwd_12w",
-    ]
-    st.dataframe(display_df[cols_show], use_container_width=True, hide_index=True)
-
-    csv_bytes = display_df[cols_show].to_csv(index=False).encode("utf-8-sig")
-    st.download_button(
-        label="下載完整 CSV 資料",
-        data=csv_bytes,
-        file_name=f"cftc_tff_{selected_asset['cftc_code']}_{start_year}_{latest_date}.csv",
-        mime="text/csv",
-    )

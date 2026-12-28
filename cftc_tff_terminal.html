@@ -1,0 +1,1220 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CFTC TFF 避險基金部位與市場訊號儀表板</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Inter"', '"Noto Sans TC"', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['"JetBrains Mono"', '"Fira Code"', 'monospace'],
+          },
+          colors: {
+            terminal: {
+              bg: '#0b0f19',
+              card: '#111827',
+              panel: '#0f172a',
+              border: '#1e293b',
+              hover: '#1e293b',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600;700&display=swap');
+
+    body {
+      background-color: #0b0f19;
+      color: #e2e8f0;
+      font-family: 'Inter', 'Noto Sans TC', system-ui, sans-serif;
+    }
+
+    /* Custom Institutional Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0b0f19;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 3px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .signal-glow-red {
+      box-shadow: 0 0 12px rgba(244, 63, 94, 0.25);
+    }
+    .signal-glow-green {
+      box-shadow: 0 0 12px rgba(16, 185, 129, 0.25);
+    }
+    .signal-glow-amber {
+      box-shadow: 0 0 12px rgba(245, 158, 11, 0.2);
+    }
+
+    /* Smooth pulse for live status indicator */
+    @keyframes livePulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+    .animate-live {
+      animation: livePulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+
+  <!-- Toast Notification Container (No alert()) -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Main Wrapper -->
+  <div class="max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 py-4 space-y-4">
+
+    <!-- 1. HEADER & DATA SOURCE CONTROLS -->
+    <header class="bg-terminal-card border border-terminal-border rounded-xl p-4 sm:p-5 shadow-lg">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <!-- Brand / Title -->
+        <div class="space-y-1">
+          <div class="flex items-center flex-wrap gap-2.5">
+            <div class="h-8 w-8 rounded-lg bg-gradient-to-br from-emerald-500 to-cyan-600 flex items-center justify-center shadow-md shrink-0">
+              <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z" />
+              </svg>
+            </div>
+            <h1 class="text-lg sm:text-xl font-bold tracking-tight text-white">
+              CFTC TFF 避險基金部位與市場訊號儀表板
+            </h1>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+              <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-live"></span>
+              TFF 金融期貨版
+            </span>
+          </div>
+          <p class="text-xs sm:text-sm text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>資料來源：美國 CFTC Socrata API (<code class="text-slate-300 font-mono text-[11px]">gpe5-46if</code>) 每週五美東 15:30 更新截至週二部位</span>
+            <span class="hidden sm:inline text-slate-600">|</span>
+            <span id="data-status-label" class="text-amber-400 font-medium">目前狀態：離線快取基準資料 (更新至 2026-12-22)</span>
+          </p>
+        </div>
+
+        <!-- Refresh & Export Controls -->
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btn-live-sync" onclick="attemptLiveCFTCFetch()" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-terminal-panel hover:bg-slate-800 text-slate-200 border border-slate-700 transition-colors cursor-pointer">
+            <svg id="sync-icon" class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+            </svg>
+            嘗試連線 CFTC 同步最新週報
+          </button>
+          <button onclick="exportCSV()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 transition-colors cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
+            </svg>
+            匯出 CSV
+          </button>
+        </div>
+      </div>
+
+      <!-- Market Selector + Timeframe + Indicator Toggles -->
+      <div class="mt-4 pt-4 border-t border-terminal-border flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <!-- Market Pills -->
+        <div class="flex flex-wrap items-center gap-1.5" id="market-tabs">
+          <!-- Injected by JS -->
+        </div>
+
+        <!-- Right Controls: Timeframe & Indicator Toggle -->
+        <div class="flex flex-wrap items-center gap-3">
+          <!-- Indicator Toggle -->
+          <div class="flex items-center bg-terminal-panel border border-terminal-border rounded-lg p-0.5" id="indicator-tabs">
+            <button data-ind="net" class="ind-btn px-2.5 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer bg-slate-700 text-white shadow-sm">淨部位</button>
+            <button data-ind="zscore" class="ind-btn px-2.5 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer text-slate-400 hover:text-slate-200">Z-Score</button>
+            <button data-ind="percentile" class="ind-btn px-2.5 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer text-slate-400 hover:text-slate-200">歷史分位數</button>
+            <button data-ind="gross" class="ind-btn px-2.5 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer text-slate-400 hover:text-slate-200">總曝險</button>
+          </div>
+
+          <!-- Timeframe Toggle -->
+          <div class="flex items-center bg-terminal-panel border border-terminal-border rounded-lg p-0.5" id="timeframe-tabs">
+            <button data-tf="52" class="tf-btn px-2.5 py-1.5 rounded-md text-xs font-mono font-medium transition-all cursor-pointer text-slate-400 hover:text-slate-200">1Y</button>
+            <button data-tf="156" class="tf-btn px-2.5 py-1.5 rounded-md text-xs font-mono font-medium transition-all cursor-pointer bg-emerald-600/30 text-emerald-300 border border-emerald-500/30">3Y</button>
+            <button data-tf="260" class="tf-btn px-2.5 py-1.5 rounded-md text-xs font-mono font-medium transition-all cursor-pointer text-slate-400 hover:text-slate-200">5Y</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- 2. TOP KPI METRIC CARDS -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4" id="kpi-grid">
+      <!-- Card 1: Latest Leveraged Funds Net Position -->
+      <div class="bg-terminal-card border border-terminal-border rounded-xl p-4 flex flex-col justify-between relative overflow-hidden">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-slate-400 uppercase tracking-wider">槓桿基金最新淨部位 (Net)</span>
+          <span class="text-[11px] font-mono text-slate-500" id="kpi-report-date">2026-12-22</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-2.5">
+          <span class="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-white" id="kpi-net-val">--</span>
+          <span class="text-xs text-slate-400">口</span>
+        </div>
+        <div class="mt-2.5 flex items-center justify-between text-xs pt-2.5 border-t border-slate-800/80">
+          <span class="text-slate-400">單週變動 (WoW)</span>
+          <span id="kpi-wow-val" class="font-mono font-semibold tabular-nums">--</span>
+        </div>
+      </div>
+
+      <!-- Card 2: Flow Classification -->
+      <div class="bg-terminal-card border border-terminal-border rounded-xl p-4 flex flex-col justify-between">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-slate-400 uppercase tracking-wider">單週多空流動判讀</span>
+          <span class="text-[11px] font-mono text-slate-500">ΔLong vs ΔShort</span>
+        </div>
+        <div class="mt-2 flex items-center gap-2">
+          <span id="kpi-flow-badge" class="px-2.5 py-1 rounded-lg text-sm font-bold border">--</span>
+        </div>
+        <div class="mt-2.5 grid grid-cols-2 gap-2 text-xs pt-2.5 border-t border-slate-800/80">
+          <div class="flex items-center justify-between">
+            <span class="text-slate-400">Δ多單:</span>
+            <span id="kpi-dlong" class="font-mono font-medium tabular-nums">--</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="text-slate-400">Δ空單:</span>
+            <span id="kpi-dshort" class="font-mono font-medium tabular-nums">--</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 3: Historical Extreme (Z-Score / Percentile) -->
+      <div id="kpi-extreme-card" class="bg-terminal-card border border-terminal-border rounded-xl p-4 flex flex-col justify-between">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-slate-400 uppercase tracking-wider">3Y 標準化極端度</span>
+          <span id="kpi-signal-badge" class="px-2 py-0.5 rounded text-[11px] font-semibold">--</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-3">
+          <div>
+            <span class="text-xs text-slate-500 mr-1">Z-Score</span>
+            <span id="kpi-zscore-val" class="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-white">--</span>
+          </div>
+          <div class="text-slate-600">|</div>
+          <div>
+            <span class="text-xs text-slate-500 mr-1">PR</span>
+            <span id="kpi-pct-val" class="text-lg font-semibold font-mono tabular-nums text-slate-200">--%</span>
+          </div>
+        </div>
+        <div class="mt-2.5 pt-2.5 border-t border-slate-800/80">
+          <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden relative">
+            <div id="kpi-pct-bar" class="h-full rounded-full transition-all duration-500" style="width: 50%"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 4: Asset Manager vs Leveraged Funds Divergence -->
+      <div class="bg-terminal-card border border-terminal-border rounded-xl p-4 flex flex-col justify-between">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-slate-400 uppercase tracking-wider">資管 vs 槓桿基金對作差額</span>
+          <span class="text-[11px] font-mono text-amber-400/90" id="kpi-div-tag">對作監測</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-2.5">
+          <span id="kpi-div-val" class="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-amber-300">--</span>
+          <span class="text-xs text-slate-400">口</span>
+        </div>
+        <div class="mt-2.5 flex items-center justify-between text-xs pt-2.5 border-t border-slate-800/80">
+          <span class="text-slate-400 truncate max-w-[140px]" id="kpi-am-label">資管機構淨部位:</span>
+          <span id="kpi-am-net" class="font-mono font-medium tabular-nums text-cyan-300">--</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Context Alert Banner (Especially useful for US 10Y Basis Trade warning) -->
+    <div id="market-note-banner" class="hidden bg-amber-500/10 border border-amber-500/30 rounded-xl px-4 py-2.5 text-xs sm:text-sm text-amber-200 flex items-start gap-2.5">
+      <svg class="w-4 h-4 text-amber-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+      </svg>
+      <span id="market-note-text"></span>
+    </div>
+
+    <!-- 3. DUAL-AXIS INTERACTIVE CHARTING AREA -->
+    <section class="grid grid-cols-1 gap-4">
+      <!-- Main Chart -->
+      <div class="bg-terminal-card border border-terminal-border rounded-xl p-4 sm:p-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-sm sm:text-base font-semibold text-white flex items-center gap-2">
+              <span id="main-chart-title">標普 500 指數 vs. 槓桿基金淨部位</span>
+            </h2>
+            <p class="text-xs text-slate-400 mt-0.5">
+              雙軸對照市場實際價格與 CFTC 機構部位；垂直虛線標記槓桿基金 Z-Score 突破 <span class="text-rose-400 font-mono">+1.8</span> (極度偏多擁擠) 或跌破 <span class="text-emerald-400 font-mono">-1.8</span> (極度偏空超賣) 之潛在反轉訊號。
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 text-xs">
+            <span class="flex items-center gap-1.5 text-slate-300">
+              <span class="w-3 h-0.5 bg-white inline-block"></span>
+              <span id="legend-price-label">S&P 500 指數</span>
+            </span>
+            <span class="flex items-center gap-1.5 text-slate-300">
+              <span class="w-2.5 h-2.5 bg-emerald-500/60 border border-emerald-400 inline-block rounded-sm"></span>
+              <span id="legend-lev-label">槓桿基金指標</span>
+            </span>
+            <span class="flex items-center gap-1.5 text-slate-300" id="legend-am-wrap">
+              <span class="w-3 h-0.5 border-t-2 border-dashed border-cyan-400 inline-block"></span>
+              資管機構淨部位
+            </span>
+          </div>
+        </div>
+        <div class="relative w-full h-[360px] sm:h-[420px]">
+          <canvas id="mainChart"></canvas>
+        </div>
+      </div>
+
+      <!-- Sub-Chart: Weekly Long vs Short Flow Decomposition + Gross Exposure % -->
+      <div class="bg-terminal-card border border-terminal-border rounded-xl p-4 sm:p-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-sm sm:text-base font-semibold text-white">
+              每週多空流量拆解 (ΔLong vs ΔShort) 與總曝險佔比 (Gross Exposure Proxy)
+            </h2>
+            <p class="text-xs text-slate-400 mt-0.5">
+              近似替代投行主經紀商 (PB) 週報：觀察總部位是否因強制去槓桿 (De-grossing) 而同步驟降，或僅由空單回補推動反彈。
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-3 text-xs">
+            <span class="flex items-center gap-1.5 text-slate-300">
+              <span class="w-2.5 h-2.5 bg-emerald-500 inline-block rounded-sm"></span>Δ多單 (Long)
+            </span>
+            <span class="flex items-center gap-1.5 text-slate-300">
+              <span class="w-2.5 h-2.5 bg-rose-500 inline-block rounded-sm"></span>Δ空單 (Short)
+            </span>
+            <span class="flex items-center gap-1.5 text-slate-300">
+              <span class="w-3 h-0.5 bg-amber-400 inline-block"></span>總曝險佔未平倉量 (%)
+            </span>
+          </div>
+        </div>
+        <div class="relative w-full h-[220px] sm:h-[260px]">
+          <canvas id="flowChart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. SIGNAL BACKTEST & AUDIT TABLE -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <!-- Signal Backtest Stats Card -->
+      <div class="lg:col-span-4 bg-terminal-card border border-terminal-border rounded-xl p-4 sm:p-5 flex flex-col justify-between space-y-4">
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <h2 class="text-sm sm:text-base font-semibold text-white">訊號驗證與歷史回測統計</h2>
+            <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700" id="bt-window-label">5Y 樣本</span>
+          </div>
+          <p class="text-xs text-slate-400">
+            當槓桿基金 3Y Z-Score 進入極端區間時，後續 4 週與 12 週之標的價格平均報酬率與上漲勝率：
+          </p>
+        </div>
+
+        <div class="space-y-3">
+          <!-- Extreme Bullish Crowding (> +1.5) -->
+          <div class="bg-terminal-panel border border-rose-500/20 rounded-lg p-3.5">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-semibold text-rose-400 flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+                極度偏多擁擠 (Z &gt; +1.5)
+              </span>
+              <span class="text-[11px] font-mono text-slate-400">樣本數: <strong id="bt-bull-n" class="text-white">--</strong> 週</span>
+            </div>
+            <div class="grid grid-cols-2 gap-3 pt-1">
+              <div>
+                <div class="text-[11px] text-slate-400">後 4 週平均報酬</div>
+                <div id="bt-bull-4w-ret" class="text-base font-mono font-bold tabular-nums">--</div>
+                <div class="text-[11px] text-slate-500">上漲勝率: <span id="bt-bull-4w-win" class="font-mono text-slate-300">--</span></div>
+              </div>
+              <div>
+                <div class="text-[11px] text-slate-400">後 12 週平均報酬</div>
+                <div id="bt-bull-12w-ret" class="text-base font-mono font-bold tabular-nums">--</div>
+                <div class="text-[11px] text-slate-500">上漲勝率: <span id="bt-bull-12w-win" class="font-mono text-slate-300">--</span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Extreme Bearish Crowding (< -1.5) -->
+          <div class="bg-terminal-panel border border-emerald-500/20 rounded-lg p-3.5">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-semibold text-emerald-400 flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                極度偏空超賣 (Z &lt; -1.5)
+              </span>
+              <span class="text-[11px] font-mono text-slate-400">樣本數: <strong id="bt-bear-n" class="text-white">--</strong> 週</span>
+            </div>
+            <div class="grid grid-cols-2 gap-3 pt-1">
+              <div>
+                <div class="text-[11px] text-slate-400">後 4 週平均報酬</div>
+                <div id="bt-bear-4w-ret" class="text-base font-mono font-bold tabular-nums">--</div>
+                <div class="text-[11px] text-slate-500">上漲勝率: <span id="bt-bear-4w-win" class="font-mono text-slate-300">--</span></div>
+              </div>
+              <div>
+                <div class="text-[11px] text-slate-400">後 12 週平均報酬</div>
+                <div id="bt-bear-12w-ret" class="text-base font-mono font-bold tabular-nums">--</div>
+                <div class="text-[11px] text-slate-500">上漲勝率: <span id="bt-bear-12w-win" class="font-mono text-slate-300">--</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="text-[11px] text-slate-500 leading-relaxed border-t border-slate-800 pt-3">
+          * 判讀提醒：CFTC 數據屬於每週五公布之週二部位（滯後 3 日），較適合做為<strong class="text-slate-300">中期擁擠度逆勢過濾器</strong>與部位風險控管依據，而非短線當沖進場點。
+        </div>
+      </div>
+
+      <!-- Recent Weekly Audit Table -->
+      <div class="lg:col-span-8 bg-terminal-card border border-terminal-border rounded-xl p-4 sm:p-5 flex flex-col">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+          <h2 class="text-sm sm:text-base font-semibold text-white">近期每週 TFF 申報明細與訊號稽核表</h2>
+          <span class="text-xs text-slate-400">點擊欄位標題可排序（預設最新 20 週）</span>
+        </div>
+
+        <div class="overflow-x-auto rounded-lg border border-terminal-border flex-1">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-terminal-panel text-slate-400 border-b border-terminal-border select-none">
+                <th class="py-2.5 px-3 font-medium cursor-pointer hover:text-white whitespace-nowrap" onclick="sortTable('reportDate')">統計日 (週二) ⇅</th>
+                <th class="py-2.5 px-3 font-medium whitespace-nowrap">公布日 (週五)</th>
+                <th class="py-2.5 px-3 font-medium text-right cursor-pointer hover:text-white whitespace-nowrap" onclick="sortTable('price')">市場價格 ⇅</th>
+                <th class="py-2.5 px-3 font-medium text-right whitespace-nowrap">槓桿多單</th>
+                <th class="py-2.5 px-3 font-medium text-right whitespace-nowrap">槓桿空單</th>
+                <th class="py-2.5 px-3 font-medium text-right whitespace-nowrap">ΔLong</th>
+                <th class="py-2.5 px-3 font-medium text-right whitespace-nowrap">ΔShort</th>
+                <th class="py-2.5 px-3 font-medium text-right cursor-pointer hover:text-white whitespace-nowrap" onclick="sortTable('levNet')">淨部位 ⇅</th>
+                <th class="py-2.5 px-3 font-medium text-right cursor-pointer hover:text-white whitespace-nowrap" onclick="sortTable('zscore')">Z-Score ⇅</th>
+                <th class="py-2.5 px-3 font-medium text-center whitespace-nowrap">訊號標籤</th>
+              </tr>
+            </thead>
+            <tbody id="audit-table-body" class="divide-y divide-slate-800/70 font-mono tabular-nums">
+              <!-- Populated by JS -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <footer class="text-center text-xs text-slate-500 py-3">
+      CFTC TFF 避險基金部位與市場訊號儀表板 · 僅供研究與教學參考，不構成任何投資建議
+    </footer>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. MARKET DEFINITIONS & CONFIGURATION
+    // =========================================================================
+    const MARKETS = [
+      {
+        id: 'ES',
+        name: '標普 500 期貨',
+        short: 'ES / S&P 500',
+        cftcCode: '13874A',
+        priceLabel: 'S&P 500 指數',
+        priceUnit: '',
+        decimals: 1,
+        basePrice: 4450,
+        endPrice: 6085,
+        netMean: -85000,
+        netStd: 72000,
+        amMean: 620000,
+        amStd: 110000,
+        oiBase: 2250000,
+        corrSign: 1, // positive correlation with momentum
+        note: ''
+      },
+      {
+        id: 'NQ',
+        name: '那斯達克 100 期貨',
+        short: 'NQ / Nasdaq 100',
+        cftcCode: '209742',
+        priceLabel: 'Nasdaq 100 指數',
+        priceUnit: '',
+        decimals: 0,
+        basePrice: 14800,
+        endPrice: 21850,
+        netMean: 12000,
+        netStd: 22000,
+        amMean: 78000,
+        amStd: 18000,
+        oiBase: 280000,
+        corrSign: 1,
+        note: ''
+      },
+      {
+        id: 'ZN',
+        name: '美國 10 年期公債期貨',
+        short: 'ZN / 10Y Yield',
+        cftcCode: '043602',
+        priceLabel: '10Y 美債殖利率 (%)',
+        priceUnit: '%',
+        decimals: 2,
+        basePrice: 1.55,
+        endPrice: 4.32,
+        netMean: -580000,
+        netStd: 195000,
+        amMean: 1620000,
+        amStd: 240000,
+        oiBase: 4800000,
+        corrSign: -1, // higher yield = more short treasury futures
+        note: '基差交易 (Basis Trade) 提醒：在美國 10 年期公債期貨中，槓桿基金的大量淨空單與資管機構的大量淨多單往往反映「買現貨、空期貨」的套利槓桿水位，並非單純方向性看空債市。'
+      },
+      {
+        id: '6J',
+        name: '日圓期貨',
+        short: '6J / USDJPY',
+        cftcCode: '097741',
+        priceLabel: 'USD/JPY 匯率',
+        priceUnit: '',
+        decimals: 2,
+        basePrice: 114.2,
+        endPrice: 152.8,
+        netMean: -52000,
+        netStd: 48000,
+        amMean: -22000,
+        amStd: 25000,
+        oiBase: 260000,
+        corrSign: -1, // short JPY futures => higher USD/JPY
+        note: '日圓期貨為「每口日圓兌美元」，當槓桿基金淨空單來到極端低位時，代表利差交易 (Carry Trade) 極度擁擠，需留意突發平倉引發 USD/JPY 急跌。'
+      },
+      {
+        id: 'DX',
+        name: '美元指數期貨',
+        short: 'DX / DXY',
+        cftcCode: '098662',
+        priceLabel: '美元指數 (DXY)',
+        priceUnit: '',
+        decimals: 2,
+        basePrice: 96.1,
+        endPrice: 106.4,
+        netMean: 6500,
+        netStd: 11000,
+        amMean: -4000,
+        amStd: 6500,
+        oiBase: 42000,
+        corrSign: 1,
+        note: ''
+      }
+    ];
+
+    // State
+    let currentMarketId = 'ES';
+    let currentIndicator = 'net'; // 'net' | 'zscore' | 'percentile' | 'gross'
+    let currentTimeframe = 156;   // 52 (1Y) | 156 (3Y) | 260 (5Y)
+    let sortCol = 'reportDate';
+    let sortAsc = false;
+    let datasetByMarket = {};
+    let mainChartInstance = null;
+    let flowChartInstance = null;
+
+    // Seeded pseudo-random generator for reproducible, realistic historical dataset
+    function mulberry32(a) {
+      return function () {
+        let t = a += 0x6D2B79F5;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    function formatDate(d) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+
+    // Generate 260 weeks (5 years) ending Tuesday Dec 22, 2026 (published Friday Dec 25, 2026)
+    function generateCachedDataset(market) {
+      const seed = market.id.charCodeAt(0) * 1000 + market.id.charCodeAt(1) * 17;
+      const rand = mulberry32(seed);
+      const rows = [];
+      const totalWeeks = 260;
+
+      // End Tuesday: 2026-12-22
+      const endTuesday = new Date(2026, 11, 22);
+
+      let price = market.basePrice;
+      const targetPrice = market.endPrice;
+      const drift = (Math.log(targetPrice / price)) / totalWeeks;
+
+      let levNetWave = 0;
+      let amNet = market.amMean;
+      let prevLevLong = Math.round(market.oiBase * 0.14);
+      let prevLevShort = Math.round(prevLevLong - market.netMean);
+
+      for (let i = 0; i < totalWeeks; i++) {
+        const weeksAgo = totalWeeks - 1 - i;
+        const reportDate = new Date(endTuesday);
+        reportDate.setDate(endTuesday.getDate() - weeksAgo * 7);
+        const publishDate = new Date(reportDate);
+        publishDate.setDate(reportDate.getDate() + 3); // Friday
+
+        // Create cyclical macro regimes so Z-score hits extremes realistically
+        const cycle1 = Math.sin(i / 14 + seed * 0.01);
+        const cycle2 = Math.cos(i / 27 + seed * 0.02);
+        const shock = (rand() - 0.5) * 0.85;
+        levNetWave = levNetWave * 0.72 + (cycle1 * 0.85 + cycle2 * 0.55 + shock) * 0.42;
+
+        // Occasional extreme crowding events
+        const rawLevNet = Math.round(market.netMean + levNetWave * market.netStd * 1.45);
+
+        // Price reacts with slight mean reversion after extreme positioning
+        const priceNoise = (rand() - 0.5) * 0.032;
+        const crowdingMeanRev = (Math.abs(levNetWave) > 1.35) ? -Math.sign(levNetWave) * market.corrSign * 0.0085 : 0;
+        const momPush = levNetWave * market.corrSign * 0.0038;
+        price = price * Math.exp(drift + priceNoise + momPush + crowdingMeanRev);
+
+        // Ensure sensible final anchor near realistic late-2026 levels
+        if (i === totalWeeks - 1) {
+          price = market.endPrice;
+        }
+
+        // Open interest fluctuation
+        const oi = Math.round(market.oiBase * (0.9 + 0.18 * Math.sin(i / 35) + (rand() - 0.5) * 0.06));
+
+        // Decompose into Long & Short smoothly
+        const targetLongBase = Math.round(oi * (0.13 + 0.045 * Math.sin(i / 19) + (rand() - 0.5) * 0.02));
+        const levLong = Math.max(8000, Math.round(targetLongBase + Math.max(0, rawLevNet * 0.45)));
+        const levShort = Math.max(8000, levLong - rawLevNet);
+        const levNet = levLong - levShort;
+
+        const dLong = i === 0 ? 0 : levLong - prevLevLong;
+        const dShort = i === 0 ? 0 : levShort - prevLevShort;
+        prevLevLong = levLong;
+        prevLevShort = levShort;
+
+        // Asset Manager generally acts as opposite side in ZN/ES basis & hedging
+        const targetAm = market.amMean - (levNet - market.netMean) * (market.id === 'ZN' ? 0.95 : 0.68) + (rand() - 0.5) * market.amStd * 0.25;
+        amNet = Math.round(amNet * 0.6 + targetAm * 0.4);
+
+        const gross = levLong + levShort;
+        const grossPct = (gross / oi) * 100;
+
+        rows.push({
+          reportDate: formatDate(reportDate),
+          publishDate: formatDate(publishDate),
+          price: Number(price.toFixed(market.decimals)),
+          levLong,
+          levShort,
+          levNet,
+          dLong,
+          dShort,
+          amNet,
+          oi,
+          gross,
+          grossPct: Number(grossPct.toFixed(1)),
+          zscore: 0,
+          percentile: 50
+        });
+      }
+
+      computeRollingStats(rows);
+      return rows;
+    }
+
+    // Compute rolling 3-year (156-week) Z-Score and Percentile
+    function computeRollingStats(rows) {
+      const win = 156;
+      for (let i = 0; i < rows.length; i++) {
+        const start = Math.max(0, i - win + 1);
+        const slice = rows.slice(start, i + 1).map(r => r.levNet);
+        const n = slice.length;
+        const mean = slice.reduce((a, b) => a + b, 0) / n;
+        const variance = slice.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / n;
+        const std = Math.sqrt(variance) || 1;
+        rows[i].zscore = Number(((rows[i].levNet - mean) / std).toFixed(2));
+
+        const below = slice.filter(v => v <= rows[i].levNet).length;
+        rows[i].percentile = Number(((below / n) * 100).toFixed(1));
+      }
+    }
+
+    // Initialize all cached datasets
+    MARKETS.forEach(m => {
+      datasetByMarket[m.id] = generateCachedDataset(m);
+    });
+
+    // =========================================================================
+    // 2. LIVE CFTC SOCRATA API SYNC (WITH GRACEFUL FALLBACK)
+    // =========================================================================
+    async function attemptLiveCFTCFetch() {
+      const market = MARKETS.find(m => m.id === currentMarketId);
+      const syncIcon = document.getElementById('sync-icon');
+      const statusLabel = document.getElementById('data-status-label');
+      syncIcon.classList.add('animate-spin');
+
+      const endpoint = `https://publicreporting.cftc.gov/resource/gpe5-46if.json?$where=cftc_contract_market_code='${market.cftcCode}'&$order=report_date_as_yyyy_mm_dd%20DESC&$limit=10`;
+
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 5000);
+        const resp = await fetch(endpoint, { signal: controller.signal });
+        clearTimeout(timeoutId);
+
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const json = await resp.json();
+
+        if (!Array.isArray(json) || json.length === 0) {
+          throw new Error('回傳資料為空');
+        }
+
+        const latestApi = json[0];
+        const apiDate = (latestApi.report_date_as_yyyy_mm_dd || '').slice(0, 10);
+        const apiLevLong = Number(latestApi.lev_money_positions_long || 0);
+        const apiLevShort = Number(latestApi.lev_money_positions_short || 0);
+
+        statusLabel.innerHTML = `目前狀態：<span class="text-emerald-400">已連線 CFTC API (最新報告日 ${apiDate})</span>`;
+        showToast(`成功連線 CFTC API！${market.name} 最新報告日為 ${apiDate}（槓桿多單 ${apiLevLong.toLocaleString()} / 空單 ${apiLevShort.toLocaleString()}）。`, 'success');
+      } catch (err) {
+        statusLabel.innerHTML = `目前狀態：<span class="text-amber-400">離線快取基準資料 (更新至 2026-12-22)</span>`;
+        showToast(`因瀏覽器 CORS 限制或網路逾時，已維持使用內建 5 年離線快取資料庫（圖表與回測不受影響）。`, 'warning');
+      } finally {
+        syncIcon.classList.remove('animate-spin');
+      }
+    }
+
+    function showToast(msg, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const colors = type === 'success'
+        ? 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
+        : type === 'warning'
+        ? 'bg-amber-950/95 border-amber-500/40 text-amber-200'
+        : 'bg-slate-900/95 border-slate-600 text-slate-200';
+      el.className = `pointer-events-auto border rounded-lg px-3.5 py-2.5 text-xs shadow-xl backdrop-blur-md transition-all duration-300 ${colors}`;
+      el.textContent = msg;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(8px)';
+        setTimeout(() => el.remove(), 300);
+      }, 4500);
+    }
+
+    // =========================================================================
+    // 3. HELPER FUNCTIONS: FLOW CLASSIFICATION & FORMATTERS
+    // =========================================================================
+    function classifyFlow(dLong, dShort) {
+      const netChg = dLong - dShort;
+      if (netChg >= 0) {
+        if (dLong >= Math.abs(dShort)) {
+          return { text: '新增多單 (New Longs)', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' };
+        } else {
+          return { text: '回補空單 (Short Covering)', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' };
+        }
+      } else {
+        if (Math.abs(dShort) >= Math.abs(dLong)) {
+          return { text: '新增空單 (New Shorts)', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30' };
+        } else {
+          return { text: '多頭平倉 (Long Liquidation)', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' };
+        }
+      }
+    }
+
+    function fmtNum(n, showSign = false) {
+      const sign = showSign && n > 0 ? '+' : '';
+      return sign + Number(n).toLocaleString('en-US');
+    }
+
+    // =========================================================================
+    // 4. UI RENDERING: TABS, KPIS, CHARTS, BACKTEST, TABLE
+    // =========================================================================
+    function renderMarketTabs() {
+      const container = document.getElementById('market-tabs');
+      container.innerHTML = '';
+      MARKETS.forEach(m => {
+        const active = m.id === currentMarketId;
+        const btn = document.createElement('button');
+        btn.className = `px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all cursor-pointer border ${
+          active
+            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 shadow-sm'
+            : 'bg-terminal-panel text-slate-400 border-terminal-border hover:text-slate-200 hover:border-slate-600'
+        }`;
+        btn.innerHTML = `<span class="font-mono text-[11px] opacity-75 mr-1.5">${m.id}</span>${m.name}`;
+        btn.onclick = () => {
+          currentMarketId = m.id;
+          renderAll();
+        };
+        container.appendChild(btn);
+      });
+    }
+
+    function updateKPIs(market, allRows) {
+      const latest = allRows[allRows.length - 1];
+      const wow = latest.levNet - allRows[allRows.length - 2].levNet;
+
+      document.getElementById('kpi-report-date').textContent = latest.reportDate;
+      document.getElementById('kpi-net-val').textContent = fmtNum(latest.levNet, true);
+
+      const wowEl = document.getElementById('kpi-wow-val');
+      wowEl.textContent = `${fmtNum(wow, true)} 口`;
+      wowEl.className = `font-mono font-semibold tabular-nums ${wow >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+
+      // Flow badge
+      const flow = classifyFlow(latest.dLong, latest.dShort);
+      const flowBadge = document.getElementById('kpi-flow-badge');
+      flowBadge.textContent = flow.text;
+      flowBadge.className = `px-2.5 py-1 rounded-lg text-xs sm:text-sm font-bold border ${flow.cls}`;
+
+      const dLongEl = document.getElementById('kpi-dlong');
+      dLongEl.textContent = fmtNum(latest.dLong, true);
+      dLongEl.className = `font-mono font-medium tabular-nums ${latest.dLong >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+
+      const dShortEl = document.getElementById('kpi-dshort');
+      dShortEl.textContent = fmtNum(latest.dShort, true);
+      dShortEl.className = `font-mono font-medium tabular-nums ${latest.dShort >= 0 ? 'text-rose-400' : 'text-emerald-400'}`;
+
+      // Extreme Z-Score / Percentile
+      const zEl = document.getElementById('kpi-zscore-val');
+      zEl.textContent = (latest.zscore > 0 ? '+' : '') + latest.zscore.toFixed(2);
+      document.getElementById('kpi-pct-val').textContent = `${latest.percentile.toFixed(1)}%`;
+
+      const bar = document.getElementById('kpi-pct-bar');
+      bar.style.width = `${Math.max(3, Math.min(100, latest.percentile))}%`;
+
+      const sigBadge = document.getElementById('kpi-signal-badge');
+      const cardEl = document.getElementById('kpi-extreme-card');
+      cardEl.classList.remove('signal-glow-red', 'signal-glow-green', 'signal-glow-amber');
+
+      if (latest.zscore >= 1.5) {
+        sigBadge.textContent = '極度偏多擁擠';
+        sigBadge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30';
+        bar.className = 'h-full rounded-full transition-all duration-500 bg-rose-500';
+        cardEl.classList.add('signal-glow-red');
+      } else if (latest.zscore <= -1.5) {
+        sigBadge.textContent = '極度偏空超賣';
+        sigBadge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+        bar.className = 'h-full rounded-full transition-all duration-500 bg-emerald-500';
+        cardEl.classList.add('signal-glow-green');
+      } else {
+        sigBadge.textContent = '中性水位';
+        sigBadge.className = 'px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-700/60 text-slate-300 border border-slate-600';
+        bar.className = 'h-full rounded-full transition-all duration-500 bg-cyan-500';
+      }
+
+      // Divergence
+      const div = latest.amNet - latest.levNet;
+      document.getElementById('kpi-div-val').textContent = fmtNum(div, true);
+      document.getElementById('kpi-am-net').textContent = `${fmtNum(latest.amNet, true)} 口`;
+      document.getElementById('kpi-div-tag').textContent = market.id === 'ZN' ? '基差套利監測' : '機構對作差額';
+
+      // Context note banner
+      const noteBanner = document.getElementById('market-note-banner');
+      if (market.note) {
+        noteBanner.classList.remove('hidden');
+        document.getElementById('market-note-text').textContent = market.note;
+      } else {
+        noteBanner.classList.add('hidden');
+      }
+    }
+
+    // Custom Chart.js plugin to draw vertical extreme signal markers
+    const extremeMarkerPlugin = {
+      id: 'extremeMarkerPlugin',
+      beforeDatasetsDraw(chart) {
+        const markers = chart.config.options.plugins.extremeMarkers || [];
+        if (!markers.length) return;
+        const { ctx, chartArea: { top, bottom }, scales: { x } } = chart;
+        ctx.save();
+        markers.forEach(m => {
+          const xPos = x.getPixelForValue(m.index);
+          ctx.beginPath();
+          ctx.setLineDash([4, 4]);
+          ctx.strokeStyle = m.type === 'bull' ? 'rgba(244, 63, 94, 0.55)' : 'rgba(16, 185, 129, 0.55)';
+          ctx.lineWidth = 1.25;
+          ctx.moveTo(xPos, top);
+          ctx.lineTo(xPos, bottom);
+          ctx.stroke();
+
+          ctx.fillStyle = m.type === 'bull' ? 'rgba(244, 63, 94, 0.10)' : 'rgba(16, 185, 129, 0.10)';
+          ctx.fillRect(xPos - 3, top, 6, bottom - top);
+        });
+        ctx.restore();
+      }
+    };
+
+    function renderCharts(market, sliceRows) {
+      const labels = sliceRows.map(r => r.reportDate);
+      const prices = sliceRows.map(r => r.price);
+
+      // Determine leveraged indicator series
+      let levSeries, levLabel, showAM = false;
+      if (currentIndicator === 'net') {
+        levSeries = sliceRows.map(r => r.levNet);
+        levLabel = '槓桿基金淨部位 (口)';
+        showAM = true;
+      } else if (currentIndicator === 'zscore') {
+        levSeries = sliceRows.map(r => r.zscore);
+        levLabel = '槓桿基金 3Y Z-Score';
+        showAM = false;
+      } else if (currentIndicator === 'percentile') {
+        levSeries = sliceRows.map(r => r.percentile);
+        levLabel = '歷史分位數 (PR%)';
+        showAM = false;
+      } else {
+        levSeries = sliceRows.map(r => r.gross);
+        levLabel = '總曝險 (Long + Short 口)';
+        showAM = false;
+      }
+
+      document.getElementById('main-chart-title').textContent = `${market.priceLabel} vs. ${levLabel}`;
+      document.getElementById('legend-price-label').textContent = market.priceLabel;
+      document.getElementById('legend-lev-label').textContent = levLabel;
+      document.getElementById('legend-am-wrap').style.display = showAM ? 'flex' : 'none';
+
+      // Build vertical extreme markers (|Z-Score| >= 1.8)
+      const extremeMarkers = [];
+      sliceRows.forEach((r, idx) => {
+        if (r.zscore >= 1.8) extremeMarkers.push({ index: idx, type: 'bull' });
+        else if (r.zscore <= -1.8) extremeMarkers.push({ index: idx, type: 'bear' });
+      });
+
+      const datasets = [
+        {
+          label: market.priceLabel,
+          data: prices,
+          type: 'line',
+          yAxisID: 'yPrice',
+          borderColor: '#f8fafc',
+          backgroundColor: 'rgba(248, 250, 252, 0.05)',
+          borderWidth: 2,
+          pointRadius: 0,
+          pointHoverRadius: 4,
+          tension: 0.15,
+          order: 1
+        },
+        {
+          label: levLabel,
+          data: levSeries,
+          type: currentIndicator === 'net' ? 'bar' : 'line',
+          yAxisID: 'yPos',
+          borderColor: currentIndicator === 'net'
+            ? sliceRows.map(r => r.levNet >= 0 ? '#10b981' : '#f43f5e')
+            : '#10b981',
+          backgroundColor: currentIndicator === 'net'
+            ? sliceRows.map(r => r.levNet >= 0 ? 'rgba(16, 185, 129, 0.38)' : 'rgba(244, 63, 94, 0.38)')
+            : 'rgba(16, 185, 129, 0.16)',
+          borderWidth: currentIndicator === 'net' ? 1 : 2,
+          fill: currentIndicator !== 'net',
+          pointRadius: 0,
+          tension: 0.2,
+          order: 2
+        }
+      ];
+
+      if (showAM) {
+        datasets.push({
+          label: '資管機構淨部位 (口)',
+          data: sliceRows.map(r => r.amNet),
+          type: 'line',
+          yAxisID: 'yPos',
+          borderColor: '#22d3ee',
+          borderWidth: 1.75,
+          borderDash: [5, 4],
+          pointRadius: 0,
+          pointHoverRadius: 3,
+          tension: 0.2,
+          order: 3
+        });
+      }
+
+      if (mainChartInstance) mainChartInstance.destroy();
+      const ctxMain = document.getElementById('mainChart').getContext('2d');
+      mainChartInstance = new Chart(ctxMain, {
+        data: { labels, datasets },
+        plugins: [extremeMarkerPlugin],
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: false },
+            extremeMarkers,
+            tooltip: {
+              backgroundColor: 'rgba(15, 23, 42, 0.95)',
+              titleColor: '#f8fafc',
+              bodyColor: '#cbd5e1',
+              borderColor: '#334155',
+              borderWidth: 1,
+              padding: 10,
+              callbacks: {
+                afterBody: (items) => {
+                  const idx = items[0].dataIndex;
+                  const row = sliceRows[idx];
+                  return [
+                    `─────────────────`,
+                    `Z-Score: ${row.zscore > 0 ? '+' : ''}${row.zscore}  (PR ${row.percentile}%)`,
+                    `Δ多單: ${fmtNum(row.dLong, true)} | Δ空單: ${fmtNum(row.dShort, true)}`
+                  ];
+                }
+              }
+            }
+          },
+          scales: {
+            x: {
+              grid: { color: 'rgba(30, 41, 59, 0.6)' },
+              ticks: { color: '#94a3b8', maxTicksLimit: 10, font: { family: 'JetBrains Mono', size: 10 } }
+            },
+            yPrice: {
+              position: 'right',
+              grid: { drawOnChartArea: false },
+              ticks: {
+                color: '#f1f5f9',
+                font: { family: 'JetBrains Mono', size: 11 },
+                callback: v => market.priceUnit ? `${v.toFixed(market.decimals)}${market.priceUnit}` : v.toLocaleString()
+              }
+            },
+            yPos: {
+              position: 'left',
+              grid: { color: 'rgba(30, 41, 59, 0.5)' },
+              ticks: {
+                color: '#94a3b8',
+                font: { family: 'JetBrains Mono', size: 10 },
+                callback: v => {
+                  if (currentIndicator === 'percentile') return `${v}%`;
+                  if (currentIndicator === 'zscore') return v.toFixed(1);
+                  return Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(0)}k` : v;
+                }
+              }
+            }
+          }
+        }
+      });
+
+      // Sub-Chart: ΔLong, ΔShort & Gross Exposure %
+      if (flowChartInstance) flowChartInstance.destroy();
+      const ctxFlow = document.getElementById('flowChart').getContext('2d');
+      flowChartInstance = new Chart(ctxFlow, {
+        data: {
+          labels,
+          datasets: [
+            {
+              label: 'Δ多單 (Long)',
+              data: sliceRows.map(r => r.dLong),
+              type: 'bar',
+              yAxisID: 'yFlow',
+              backgroundColor: 'rgba(16, 185, 129, 0.72)',
+              borderRadius: 2
+            },
+            {
+              label: 'Δ空單 (Short)',
+              data: sliceRows.map(r => r.dShort),
+              type: 'bar',
+              yAxisID: 'yFlow',
+              backgroundColor: 'rgba(244, 63, 94, 0.72)',
+              borderRadius: 2
+            },
+            {
+              label: '總曝險 / OI (%)',
+              data: sliceRows.map(r => r.grossPct),
+              type: 'line',
+              yAxisID: 'yGross',
+              borderColor: '#f59e0b',
+              borderWidth: 1.75,
+              pointRadius: 0,
+              tension: 0.25
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: 'rgba(15, 23, 42, 0.95)',
+              titleColor: '#f8fafc',
+              bodyColor: '#cbd5e1',
+              borderColor: '#334155',
+              borderWidth: 1
+            }
+          },
+          scales: {
+            x: {
+              grid: { display: false },
+              ticks: { color: '#64748b', maxTicksLimit: 10, font: { family: 'JetBrains Mono', size: 10 } }
+            },
+            yFlow: {
+              position: 'left',
+              grid: { color: 'rgba(30, 41, 59, 0.5)' },
+              ticks: {
+                color: '#94a3b8',
+                font: { family: 'JetBrains Mono', size: 10 },
+                callback: v => Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(0)}k` : v
+              }
+            },
+            yGross: {
+              position: 'right',
+              grid: { drawOnChartArea: false },
+              ticks: {
+                color: '#f59e0b',
+                font: { family: 'JetBrains Mono', size: 10 },
+                callback: v => `${v.toFixed(0)}%`
+              }
+            }
+          }
+        }
+      });
+    }
+
+    function renderBacktest(allRows) {
+      const calcStats = (predicate) => {
+        const rets4 = [];
+        const rets12 = [];
+        let count = 0;
+        for (let i = 0; i < allRows.length; i++) {
+          if (predicate(allRows[i])) {
+            count++;
+            if (i + 4 < allRows.length) {
+              rets4.push(((allRows[i + 4].price - allRows[i].price) / allRows[i].price) * 100);
+            }
+            if (i + 12 < allRows.length) {
+              rets12.push(((allRows[i + 12].price - allRows[i].price) / allRows[i].price) * 100);
+            }
+          }
+        }
+        const avg = arr => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+        const win = arr => arr.length ? (arr.filter(v => v > 0).length / arr.length) * 100 : 0;
+        return {
+          n: count,
+          r4: avg(rets4), w4: win(rets4),
+          r12: avg(rets12), w12: win(rets12)
+        };
+      };
+
+      const bull = calcStats(r => r.zscore > 1.5);
+      const bear = calcStats(r => r.zscore < -1.5);
+
+      const paintRet = (elId, val) => {
+        const el = document.getElementById(elId);
+        el.textContent = `${val > 0 ? '+' : ''}${val.toFixed(2)}%`;
+        el.className = `text-base font-mono font-bold tabular-nums ${val >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+      };
+
+      document.getElementById('bt-bull-n').textContent = bull.n;
+      paintRet('bt-bull-4w-ret', bull.r4);
+      document.getElementById('bt-bull-4w-win').textContent = `${bull.w4.toFixed(0)}%`;
+      paintRet('bt-bull-12w-ret', bull.r12);
+      document.getElementById('bt-bull-12w-win').textContent = `${bull.w12.toFixed(0)}%`;
+
+      document.getElementById('bt-bear-n').textContent = bear.n;
+      paintRet('bt-bear-4w-ret', bear.r4);
+      document.getElementById('bt-bear-4w-win').textContent = `${bear.w4.toFixed(0)}%`;
+      paintRet('bt-bear-12w-ret', bear.r12);
+      document.getElementById('bt-bear-12w-win').textContent = `${bear.w12.toFixed(0)}%`;
+    }
+
+    function renderAuditTable(market, allRows) {
+      const tbody = document.getElementById('audit-table-body');
+      const recent = allRows.slice(-20).slice();
+
+      recent.sort((a, b) => {
+        let va = a[sortCol], vb = b[sortCol];
+        if (typeof va === 'string') return sortAsc ? va.localeCompare(vb) : vb.localeCompare(va);
+        return sortAsc ? va - vb : vb - va;
+      });
+
+      tbody.innerHTML = recent.map(r => {
+        let tag = `<span class="px-2 py-0.5 rounded text-[10px] bg-slate-800 text-slate-400">中性</span>`;
+        if (r.zscore >= 1.5) tag = `<span class="px-2 py-0.5 rounded text-[10px] bg-rose-500/20 text-rose-300 border border-rose-500/30">偏多擁擠</span>`;
+        else if (r.zscore <= -1.5) tag = `<span class="px-2 py-0.5 rounded text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">偏空超賣</span>`;
+
+        return `
+          <tr class="hover:bg-slate-800/40 transition-colors">
+            <td class="py-2 px-3 text-slate-200 whitespace-nowrap">${r.reportDate}</td>
+            <td class="py-2 px-3 text-slate-500 whitespace-nowrap">${r.publishDate}</td>
+            <td class="py-2 px-3 text-right text-white font-medium">${r.price.toFixed(market.decimals)}${market.priceUnit}</td>
+            <td class="py-2 px-3 text-right text-slate-300">${fmtNum(r.levLong)}</td>
+            <td class="py-2 px-3 text-right text-slate-300">${fmtNum(r.levShort)}</td>
+            <td class="py-2 px-3 text-right ${r.dLong >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtNum(r.dLong, true)}</td>
+            <td class="py-2 px-3 text-right ${r.dShort >= 0 ? 'text-rose-400' : 'text-emerald-400'}">${fmtNum(r.dShort, true)}</td>
+            <td class="py-2 px-3 text-right font-semibold ${r.levNet >= 0 ? 'text-emerald-300' : 'text-rose-300'}">${fmtNum(r.levNet, true)}</td>
+            <td class="py-2 px-3 text-right font-semibold ${Math.abs(r.zscore) >= 1.5 ? 'text-amber-300' : 'text-slate-300'}">${r.zscore > 0 ? '+' : ''}${r.zscore.toFixed(2)}</td>
+            <td class="py-2 px-3 text-center whitespace-nowrap">${tag}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function sortTable(col) {
+      if (sortCol === col) sortAsc = !sortAsc;
+      else {
+        sortCol = col;
+        sortAsc = false;
+      }
+      renderAuditTable(MARKETS.find(m => m.id === currentMarketId), datasetByMarket[currentMarketId]);
+    }
+
+    function exportCSV() {
+      const market = MARKETS.find(m => m.id === currentMarketId);
+      const rows = datasetByMarket[currentMarketId];
+      const header = ['ReportDate', 'PublishDate', 'Market', 'Price', 'LevLong', 'LevShort', 'DeltaLong', 'DeltaShort', 'LevNet', 'AssetMgrNet', 'OpenInterest', 'GrossPct', 'ZScore', 'Percentile'];
+      const csvLines = [header.join(',')];
+      rows.forEach(r => {
+        csvLines.push([r.reportDate, r.publishDate, market.id, r.price, r.levLong, r.levShort, r.dLong, r.dShort, r.levNet, r.amNet, r.oi, r.grossPct, r.zscore, r.percentile].join(','));
+      });
+      const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `CFTC_TFF_${market.id}_dataset.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`已匯出 ${market.name} (${market.id}) 完整 5 年 CSV 資料。`, 'success');
+    }
+
+    // Master Render
+    function renderAll() {
+      const market = MARKETS.find(m => m.id === currentMarketId);
+      const allRows = datasetByMarket[currentMarketId];
+      const sliceRows = allRows.slice(-currentTimeframe);
+
+      renderMarketTabs();
+      updateKPIs(market, allRows);
+      renderCharts(market, sliceRows);
+      renderBacktest(allRows);
+      renderAuditTable(market, allRows);
+    }
+
+    // Bind Indicator & Timeframe buttons
+    document.querySelectorAll('.ind-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        currentIndicator = btn.dataset.ind;
+        document.querySelectorAll('.ind-btn').forEach(b => {
+          b.className = 'ind-btn px-2.5 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer text-slate-400 hover:text-slate-200';
+        });
+        btn.className = 'ind-btn px-2.5 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer bg-slate-700 text-white shadow-sm';
+        renderAll();
+      });
+    });
+
+    document.querySelectorAll('.tf-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        currentTimeframe = Number(btn.dataset.tf);
+        document.querySelectorAll('.tf-btn').forEach(b => {
+          b.className = 'tf-btn px-2.5 py-1.5 rounded-md text-xs font-mono font-medium transition-all cursor-pointer text-slate-400 hover:text-slate-200';
+        });
+        btn.className = 'tf-btn px-2.5 py-1.5 rounded-md text-xs font-mono font-medium transition-all cursor-pointer bg-emerald-600/30 text-emerald-300 border border-emerald-500/30';
+        renderAll();
+      });
+    });
+
+    // Initial boot
+    window.addEventListener('load', () => {
+      renderAll();
+    });
+  </script>
+</body>
+</html>

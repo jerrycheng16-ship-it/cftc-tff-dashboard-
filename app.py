@@ -157,3 +157,179 @@ if st.sidebar.button("清除快取並重新抓取最新資料"):
     st.rerun()
 
 # --- 主畫面 ---
+st.title("CFTC TFF 避險基金部位與真實市場價格對照")
+if cfg["note"]:
+    st.info(cfg["note"])
+
+df_cot = fetch_cftc_tff(cfg["cftc_code"])
+if df_cot.empty:
+    st.error("無法取得 CFTC 資料，請稍後再試。")
+    st.stop()
+
+start_str = (df_cot["date"].min() - pd.Timedelta(days=10)).strftime("%Y-%m-%d")
+df_px = fetch_price(cfg["yf_ticker"], start_str, cfg["is_yield_10x"])
+if df_px.empty:
+    st.error(f"無法從 Yahoo Finance 取得 {cfg['yf_ticker']} 價格資料。")
+    st.stop()
+
+# 統一兩邊的日期型態與精度，並移除空值（修正 MergeError）
+df_cot["date"] = pd.to_datetime(df_cot["date"]).astype("datetime64[ns]")
+df_px["date"] = pd.to_datetime(df_px["date"]).astype("datetime64[ns]")
+df_cot = df_cot.dropna(subset=["date"]).sort_values("date")
+df_px = df_px.dropna(subset=["date"]).sort_values("date")
+
+df = pd.merge_asof(
+    df_cot,
+    df_px,
+    on="date",
+    direction="backward",
+).dropna(subset=["price"])
+
+df["flow_type"] = df.apply(classify_flow, axis=1)
+
+# 計算未來 4 週 / 12 週報酬率（供回測統計）
+df["fwd_4w_chg"] = df["price"].shift(-4) - df["price"]
+df["fwd_12w_chg"] = df["price"].shift(-12) - df["price"]
+if not cfg["is_yield_10x"]:
+    df["fwd_4w_ret"] = df["price"].pct_change(4).shift(-4) * 100
+    df["fwd_12w_ret"] = df["price"].pct_change(12).shift(-12) * 100
+else:
+    df["fwd_4w_ret"] = df["fwd_4w_chg"] * 100
+    df["fwd_12w_ret"] = df["fwd_12w_chg"] * 100
+
+latest = df.iloc[-1]
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("最新 CFTC 報告日", latest["date"].strftime("%Y-%m-%d"))
+c2.metric(
+    cfg["price_label"],
+    f"{latest['price']:.2f}" + ("%" if cfg["is_yield_10x"] else ""),
+)
+c3.metric(
+    "槓桿基金淨部位 (口)",
+    f"{latest['lev_net']:,.0f}",
+    f"{latest['d_net']:+,.0f} / 週",
+)
+c4.metric(
+    "3Y Z-Score / 分位數",
+    f"{latest['z_score_3y']:.2f}" if pd.notna(latest["z_score_3y"]) else "—",
+    f"PR {latest['pr_3y']:.1f}%" if pd.notna(latest["pr_3y"]) else "—",
+)
+
+# --- 雙軸對照主圖 + 單週流量副圖 ---
+col_map = {
+    "淨部位 (口數)": ("lev_net", "槓桿基金淨部位 (口)"),
+    "歷史分位數 (PR%)": ("pr_3y", "3Y 歷史分位數 (PR%)"),
+    "3Y Z-Score": ("z_score_3y", "3Y Z-Score"),
+    "資管機構淨部位 (口數)": ("am_net", "資管機構淨部位 (口)"),
+}
+y_col, y_name = col_map[metric_mode]
+
+fig = make_subplots(
+    rows=2,
+    cols=1,
+    shared_xaxes=True,
+    vertical_spacing=0.08,
+    row_heights=[0.66, 0.34],
+    specs=[[{"secondary_y": True}], [{"secondary_y": False}]],
+)
+
+fig.add_trace(
+    go.Scatter(
+        x=df["date"],
+        y=df["price"],
+        name=cfg["price_label"],
+        line=dict(color="#e5e7eb", width=2),
+    ),
+    row=1,
+    col=1,
+    secondary_y=True,
+)
+fig.add_trace(
+    go.Scatter(
+        x=df["date"],
+        y=df[y_col],
+        name=y_name,
+        line=dict(color="#10b981", width=1.8),
+    ),
+    row=1,
+    col=1,
+    secondary_y=False,
+)
+
+ext_hi = df[df["z_score_3y"] >= z_thresh]
+ext_lo = df[df["z_score_3y"] <= -z_thresh]
+for d in ext_hi["date"]:
+    fig.add_vline(x=d, line_width=1, line_dash="dot", line_color="rgba(239,68,68,0.35)", row=1, col=1)
+for d in ext_lo["date"]:
+    fig.add_vline(x=d, line_width=1, line_dash="dot", line_color="rgba(16,185,129,0.35)", row=1, col=1)
+
+fig.add_trace(
+    go.Bar(x=df["date"], y=df["d_long"], name="ΔLong (多單增減)", marker_color="#10b981"),
+    row=2,
+    col=1,
+)
+fig.add_trace(
+    go.Bar(x=df["date"], y=-df["d_short"], name="-ΔShort (回補為正)", marker_color="#ef4444"),
+    row=2,
+    col=1,
+)
+
+fig.update_layout(
+    height=680,
+    template="plotly_dark",
+    barmode="group",
+    hovermode="x unified",
+    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+    margin=dict(l=40, r=40, t=50, b=40),
+)
+fig.update_yaxes(title_text=y_name, row=1, col=1, secondary_y=False)
+fig.update_yaxes(title_text=cfg["price_label"], row=1, col=1, secondary_y=True)
+fig.update_yaxes(title_text="單週合約流量", row=2, col=1)
+st.plotly_chart(fig, use_container_width=True)
+
+# --- 極端訊號統計 ---
+st.subheader(f"極端擁擠訊號後續表現（|Z-Score| >= {z_thresh:.1f}）")
+unit_lbl = "bps" if cfg["is_yield_10x"] else "%"
+stats_rows = []
+for label, sub in [
+    (f"極端偏多 (Z >= +{z_thresh:.1f})", ext_hi),
+    (f"極端偏空 (Z <= -{z_thresh:.1f})", ext_lo),
+]:
+    s4 = sub["fwd_4w_ret"].dropna()
+    s12 = sub["fwd_12w_ret"].dropna()
+    stats_rows.append(
+        {
+            "訊號類型": label,
+            "觸發週數": len(sub),
+            f"未來 4 週平均變動 ({unit_lbl})": f"{s4.mean():+.2f}" if len(s4) else "—",
+            "未來 4 週上漲勝率": f"{(s4 > 0).mean()*100:.1f}%" if len(s4) else "—",
+            f"未來 12 週平均變動 ({unit_lbl})": f"{s12.mean():+.2f}" if len(s12) else "—",
+            "未來 12 週上漲勝率": f"{(s12 > 0).mean()*100:.1f}%" if len(s12) else "—",
+        }
+    )
+st.dataframe(pd.DataFrame(stats_rows), use_container_width=True, hide_index=True)
+
+# --- 明細表與 CSV 下載 ---
+with st.expander("查看每週原始數據明細表 & 匯出 CSV"):
+    disp_cols = [
+        "date",
+        "price",
+        "lev_net",
+        "d_net",
+        "d_long",
+        "d_short",
+        "am_net",
+        "lev_gross_ratio",
+        "z_score_3y",
+        "pr_3y",
+        "flow_type",
+    ]
+    out_df = df[disp_cols].sort_values("date", ascending=False).copy()
+    out_df["date"] = out_df["date"].dt.strftime("%Y-%m-%d")
+    st.dataframe(out_df, use_container_width=True, hide_index=True)
+    st.download_button(
+        "下載 CSV 報表",
+        data=out_df.to_csv(index=False).encode("utf-8-sig"),
+        file_name=f"cftc_tff_{cfg['cftc_code']}.csv",
+        mime="text/csv",
+    )

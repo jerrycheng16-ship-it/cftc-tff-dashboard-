@@ -193,4 +193,166 @@ start_year = st.sidebar.selectbox(
 
 metric_choice = st.sidebar.radio(
     "主圖對照指標 (槓桿基金)",
-    options=["淨部位 (口數)", "歷史分位數 (PR%)", "3Y Z-Score
+    options=["淨部位 (口數)", "歷史分位數 (PR%)", "3Y Z-Score", "資管機構淨部位 (口數)"],
+    index=2,
+)
+
+z_thresh = st.sidebar.slider(
+    "極端訊號門檻 |Z-Score|",
+    min_value=1.0,
+    max_value=3.0,
+    value=1.80,
+    step=0.05,
+)
+
+if st.sidebar.button("清除快取並重新抓取最新資料"):
+    st.cache_data.clear()
+    st.rerun()
+
+# ==========================================
+# 4. 載入資料與主畫面呈現
+# ==========================================
+with st.spinner("正在載入 CFTC TFF 報告與市場價格資料..."):
+    cftc_raw, cftc_errors = _fetch_cftc_tff_cached(start_year)
+    price_df, price_error = _fetch_price_cached(selected_asset["yf_ticker"], start_year)
+
+if cftc_raw.empty or price_df.empty:
+    st.error("資料載入失敗，詳細診斷訊息如下：")
+    if cftc_raw.empty:
+        st.warning("CFTC 報告抓取失敗：" + ("；".join(cftc_errors[:5]) if cftc_errors else "無回傳內容"))
+    if price_df.empty:
+        st.warning(f"價格資料抓取失敗：{price_error}")
+    st.cache_data.clear()
+    st.stop()
+
+df = build_merged_dataset(cftc_raw, selected_asset["cftc_code"], price_df)
+
+if df.empty:
+    st.warning("找不到該標的的對齊資料，請更換標的或調整起始年份。")
+    st.stop()
+
+valid_z = df.dropna(subset=["z_score_3y"])
+valid_start = valid_z["date"].min().strftime("%Y-%m-%d") if not valid_z.empty else "N/A"
+latest_date = df["date"].max().strftime("%Y-%m-%d")
+
+st.title(f"{asset_name} — 槓桿基金部位與極端擁擠度分析")
+st.caption(
+    f"原始資料起點：{df['date'].min().strftime('%Y-%m-%d')} ｜ "
+    f"Z-Score 有效統計區間：{valid_start} ～ {latest_date}（共 {len(valid_z)} 週）"
+)
+
+# ------------------------------------------
+# 圖表：價格與對照指標雙軸走勢
+# ------------------------------------------
+fig = make_subplots(specs=[[{"secondary_y": True}]])
+
+fig.add_trace(
+    go.Scatter(
+        x=df["date"],
+        y=df["price"],
+        name=f"{asset_name} 價格",
+        line=dict(color="#E0E0E0", width=1.8),
+    ),
+    secondary_y=False,
+)
+
+metric_map = {
+    "淨部位 (口數)": ("lev_net", "槓桿基金淨部位 (口數)", "#4DA6FF"),
+    "歷史分位數 (PR%)": ("pr_3y", "3Y 歷史分位數 (%)", "#FFB84D"),
+    "3Y Z-Score": ("z_score_3y", "3Y Z-Score", "#FF5E5B"),
+    "資管機構淨部位 (口數)": ("am_net", "資管機構淨部位 (口數)", "#3DDC97"),
+}
+col_name, label_name, color_hex = metric_map[metric_choice]
+
+fig.add_trace(
+    go.Scatter(
+        x=df["date"],
+        y=df[col_name],
+        name=label_name,
+        line=dict(color=color_hex, width=1.6),
+    ),
+    secondary_y=True,
+)
+
+if metric_choice == "3Y Z-Score":
+    fig.add_hline(y=z_thresh, line_dash="dash", line_color="rgba(255,94,91,0.6)", secondary_y=True)
+    fig.add_hline(y=-z_thresh, line_dash="dash", line_color="rgba(61,220,151,0.6)", secondary_y=True)
+    fig.add_hline(y=0, line_dash="dot", line_color="gray", secondary_y=True)
+
+fig.update_layout(
+    template="plotly_dark",
+    height=460,
+    margin=dict(l=20, r=20, t=30, b=20),
+    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+    hovermode="x unified",
+)
+fig.update_yaxes(title_text="價格", secondary_y=False)
+fig.update_yaxes(title_text=label_name, secondary_y=True)
+
+st.plotly_chart(fig, use_container_width=True)
+
+# ------------------------------------------
+# 統計表：極端擁擠訊號後續表現
+# ------------------------------------------
+st.subheader(f"極端擁擠訊號後續表現 (|Z-Score| ≥ {z_thresh:.2f})")
+
+bull_df = df[df["z_score_3y"] >= z_thresh]
+bear_df = df[df["z_score_3y"] <= -z_thresh]
+
+
+def calc_stats_row(label: str, sub: pd.DataFrame) -> dict:
+    total_cnt = len(sub)
+    s4 = sub["fwd_4w"].dropna()
+    s12 = sub["fwd_12w"].dropna()
+
+    return {
+        "訊號類型": label,
+        "觸發週數": total_cnt,
+        "有效樣本 (4W / 12W)": f"{len(s4)} / {len(s12)}",
+        "未來 4 週平均變動 (%)": f"{s4.mean():+.2f}" if len(s4) > 0 else "—",
+        "未來 4 週上漲勝率": f"{(s4 > 0).mean() * 100:.1f}%" if len(s4) > 0 else "—",
+        "未來 12 週平均變動 (%)": f"{s12.mean():+.2f}" if len(s12) > 0 else "—",
+        "未來 12 週上漲勝率": f"{(s12 > 0).mean() * 100:.1f}%" if len(s12) > 0 else "—",
+    }
+
+
+stats_df = pd.DataFrame(
+    [
+        calc_stats_row(f"極端偏多 (Z >= +{z_thresh:.1f})", bull_df),
+        calc_stats_row(f"極端偏空 (Z <= -{z_thresh:.1f})", bear_df),
+    ]
+)
+
+st.dataframe(stats_df, use_container_width=True, hide_index=True)
+
+# ------------------------------------------
+# 明細表與 CSV 匯出
+# ------------------------------------------
+with st.expander("查看每週原始數據明細表 & 匯出 CSV", expanded=True):
+    display_df = df.sort_values("date", ascending=False).copy()
+    display_df["date"] = display_df["date"].dt.strftime("%Y-%m-%d")
+
+    cols_show = [
+        "date",
+        "price",
+        "lev_net",
+        "d_net",
+        "d_long",
+        "d_short",
+        "am_net",
+        "lev_gross_ratio",
+        "z_score_3y",
+        "pr_3y",
+        "flow_type",
+        "fwd_4w",
+        "fwd_12w",
+    ]
+    st.dataframe(display_df[cols_show], use_container_width=True, hide_index=True)
+
+    csv_bytes = display_df[cols_show].to_csv(index=False).encode("utf-8-sig")
+    st.download_button(
+        label="下載完整 CSV 資料",
+        data=csv_bytes,
+        file_name=f"cftc_tff_{selected_asset['cftc_code']}_{start_year}_{latest_date}.csv",
+        mime="text/csv",
+    )
